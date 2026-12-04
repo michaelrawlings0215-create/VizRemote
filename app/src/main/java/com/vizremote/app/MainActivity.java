@@ -207,6 +207,8 @@ public class MainActivity extends AppCompatActivity {
         wireRemoteButton(R.id.backButton, "Back", 4, 0);
         wireRemoteButton(R.id.menuButton, "Menu", 4, 1);
         wireRemoteButton(R.id.homeButton, "Home", 4, 3);
+        findViewById(R.id.appsButton).setOnClickListener(v -> showTvApps());
+        findViewById(R.id.keyboardButton).setOnClickListener(v -> showTvKeyboard());
 
         wireRemoteButton(R.id.volDownButton, "Volume -", 5, 0);
         wireRemoteButton(R.id.volUpButton, "Volume +", 5, 1);
@@ -1145,143 +1147,213 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void sendKey(
-            String name,
-            int codeSet,
-            int code
-    ) {
+    private void showTvApps() {
+        String[] names = {"YouTube", "Netflix", "Prime Video", "Hulu", "Disney+"};
+        int[] namespaces = {5, 3, 3, 2, 2};
+        String[] ids = {"1", "1", "3", "3", "75"};
+        new AlertDialog.Builder(this)
+                .setTitle("TV apps")
+                .setItems(names, (dialog, index) -> {
+                    try {
+                        JSONObject app = new JSONObject()
+                                .put("NAME_SPACE", namespaces[index])
+                                .put("APP_ID", ids[index])
+                                .put("MESSAGE", "");
+                        sendTvCommand("/app/launch", new JSONObject().put("VALUE", app),
+                                names[index] + " launch requested", true);
+                    } catch (org.json.JSONException e) {
+                        status.setText("Could not prepare the app command");
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
 
-        if (authToken.isEmpty()) {
+    private void showTvKeyboard() {
+        String[] modes = {"Direct text", "YouTube Search", "Prime Video Search"};
+        new AlertDialog.Builder(this)
+                .setTitle("TV keyboard")
+                .setItems(modes, (dialog, index) -> showTvKeyboardInput(index))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
 
-            setConnectionState(false);
-
-            pairingPanel.setVisibility(
-                    View.VISIBLE
-            );
-
-            return;
+    private void showTvKeyboardInput(int mode) {
+        boolean youtube = mode == 1;
+        boolean primeVideo = mode == 2;
+        boolean useTvGrid = youtube || primeVideo;
+        String searchTitle = youtube ? "YouTube Search" : "Prime Video Search";
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setSaveEnabled(false);
+        input.setHint(useTvGrid ? "Search phrase, such as cat videos" : "Text to send");
+        if (useTvGrid) {
+            input.setFilters(new android.text.InputFilter[]{
+                    new android.text.InputFilter.LengthFilter(40)
+            });
         }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(useTvGrid ? searchTitle : "TV keyboard")
+                .setMessage(useTvGrid
+                        ? "Open " + searchTitle + " on the TV and highlight A. Then type your search here."
+                        : "Select a text field on the TV, then type here.")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Send", null)
+                .create();
+        input.requestFocus();
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String value = input.getText().toString();
+            if (value.isEmpty()) {
+                input.setError("Enter text to send");
+                return;
+            }
+            JSONArray keys = new JSONArray();
+            try {
+                if (useTvGrid) {
+                    keys = searchGridKeys(value, primeVideo);
+                    if (keys == null) {
+                        input.setError("Use letters A–Z and spaces.");
+                        return;
+                    }
+                }
+                for (int i = 0; !useTvGrid && i < value.length(); i++) {
+                    char character = value.charAt(i);
+                    if (character < 32 || character > 126) {
+                        input.setError("Use standard English letters, numbers, or symbols");
+                        return;
+                    }
+                    keys.put(remoteKey(0, character));
+                }
+                if (sendTvCommand("/key_command/", new JSONObject().put("KEYLIST", keys),
+                        useTvGrid ? "Search key presses sent" : "Text sent to TV", true)) {
+                    dialog.dismiss();
+                }
+            } catch (org.json.JSONException e) {
+                input.setError("Could not prepare text");
+            }
+        });
+    }
 
-        String ip =
-                ipAddress
-                        .getText()
-                        .toString()
-                        .trim();
+    private JSONArray searchGridKeys(String value, boolean primeVideo) throws org.json.JSONException {
+        // The TV highlights A at row 0, column 0 before the first command.
+        JSONArray keys = new JSONArray();
+        int row = 0;
+        int column = 0;
+        int columns = primeVideo ? 6 : 7;
+        String grid = primeVideo ? "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890" : "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        char keyAboveSpace = primeVideo ? '6' : 'W';
+        for (int i = 0; i < value.length(); i++) {
+            char letter = value.charAt(i);
+            if (letter >= 'a' && letter <= 'z') {
+                letter -= 'a' - 'A';
+            }
+            boolean space = letter == ' ';
+            int position = grid.indexOf(space ? keyAboveSpace : letter);
+            if (position < 0) {
+                return null;
+            }
+
+            int targetRow = position / columns;
+            int targetColumn = position % columns;
+
+            // Move horizontally first so vertical moves stay in the letter grid.
+            for (int x = column; x != targetColumn; x += x < targetColumn ? 1 : -1) {
+                keys.put(remoteKey(3, x < targetColumn ? 7 : 1));
+            }
+            for (int y = row; y != targetRow; y += y < targetRow ? 1 : -1) {
+                keys.put(remoteKey(3, y < targetRow ? 0 : 8));
+            }
+            if (space) {
+                keys.put(remoteKey(3, 0)); // Move to SPACE
+                keys.put(remoteKey(3, 2));
+                keys.put(remoteKey(3, 8)); // Return to the grid
+            } else {
+                keys.put(remoteKey(3, 2));
+            }
+            row = targetRow;
+            column = primeVideo && space ? 0 : targetColumn;
+        }
+        return keys;
+    }
+
+    private JSONObject remoteKey(int codeSet, int code) throws org.json.JSONException {
+        return new JSONObject().put("CODESET", codeSet).put("CODE", code).put("ACTION", "KEYPRESS");
+    }
+
+    private void sendKey(String name, int codeSet, int code) {
+        try {
+            JSONArray keys = new JSONArray().put(remoteKey(codeSet, code));
+            sendTvCommand("/key_command/", new JSONObject().put("KEYLIST", keys), name, false);
+        } catch (org.json.JSONException e) {
+            status.setText("Could not prepare the remote command");
+        }
+    }
+
+    private boolean sendTvCommand(String path, JSONObject body, String message, boolean checkResult) {
+        String token = authToken;
+        if (token.isEmpty()) {
+            setConnectionState(false);
+            pairingPanel.setVisibility(View.VISIBLE);
+            return false;
+        }
+        String ip = ipAddress.getText().toString().trim();
 
         new Thread(() -> {
-
+            HttpsURLConnection connection = null;
             try {
-
                 trustLocalCertificate();
-
-                URL url =
-                        new URL(
-                                "https://" +
-                                        ip +
-                                        ":7345/key_command/"
-                        );
-
-                HttpsURLConnection connection =
-                        (HttpsURLConnection)
-                                url.openConnection();
-
+                URL url = new URL("https://" + ip + ":7345" + path);
+                connection = (HttpsURLConnection) url.openConnection();
+                connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("PUT");
-
-                connection.setRequestProperty(
-                        "Content-Type",
-                        "application/json"
-                );
-
-                connection.setRequestProperty(
-                        "AUTH",
-                        authToken
-                );
-
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setRequestProperty("AUTH", token);
                 connection.setConnectTimeout(4000);
                 connection.setReadTimeout(4000);
                 connection.setDoOutput(true);
-
-                connection.setHostnameVerifier(
-                        (hostname, session) -> true
-                );
-
-                JSONObject key =
-                        new JSONObject();
-
-                key.put(
-                        "CODESET",
-                        codeSet
-                );
-
-                key.put(
-                        "CODE",
-                        code
-                );
-
-                key.put(
-                        "ACTION",
-                        "KEYPRESS"
-                );
-
-                JSONArray keyList =
-                        new JSONArray();
-
-                keyList.put(key);
-
-                JSONObject body =
-                        new JSONObject();
-
-                body.put(
-                        "KEYLIST",
-                        keyList
-                );
-
-                try (
-                        OutputStream os =
-                                connection.getOutputStream()
-                ) {
-
-                    os.write(
-                            body.toString()
-                                    .getBytes(
-                                            StandardCharsets.UTF_8
-                                    )
-                    );
+                connection.setHostnameVerifier((hostname, session) -> true);
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(body.toString().getBytes(StandardCharsets.UTF_8));
                 }
 
-                int responseCode =
-                        connection.getResponseCode();
-
-                connection.disconnect();
-
+                int responseCode = connection.getResponseCode();
+                boolean reachable = responseCode >= 200 && responseCode < 300;
+                boolean accepted = reachable;
+                if (reachable && checkResult) {
+                    JSONObject response = new JSONObject(readResponse(connection, responseCode));
+                    JSONObject result = response.optJSONObject("STATUS");
+                    accepted = result != null && "SUCCESS".equalsIgnoreCase(result.optString("RESULT"));
+                }
+                boolean success = accepted;
                 mainHandler.post(() -> {
-
-                    if (
-                            responseCode >= 200 &&
-                                    responseCode < 300
-                    ) {
-
-                        connectionDot.setTextColor(
-                                Color.parseColor("#41C96B")
-                        );
-
-                        status.setText(name);
-
+                    if (success) {
+                        connectionDot.setTextColor(Color.parseColor("#41C96B"));
+                        status.setText(message);
+                    } else if (reachable) {
+                        status.setText("TV did not accept the command");
                     } else {
-
                         setConnectionState(false);
                     }
                 });
-
             } catch (Exception e) {
-
-                setDisconnectedError(
-                        name + " error",
-                        e
-                );
+                if (checkResult) {
+                    mainHandler.post(() -> status.setText("TV command failed"));
+                } else {
+                    setDisconnectedError(message + " error", e);
+                }
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
             }
-
         }).start();
+        return true;
     }
 
     private String readResponse(
