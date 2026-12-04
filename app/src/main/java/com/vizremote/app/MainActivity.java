@@ -768,6 +768,15 @@ public class MainActivity extends AppCompatActivity {
 
                                 "Some older Vizio and non-SmartCast TVs may not be compatible.\n\n" +
 
+                                "Apps and search:\n" +
+                                "1. Turn on the TV, tap Apps, and choose a service.\n" +
+                                "2. Open Search on the TV using the arrow buttons and OK.\n" +
+                                "3. Tap Keyboard on your phone and choose a mode.\n\n" +
+                                "Direct text: Select a text field on the TV, type on your phone, then tap Send. Try this in Vizio Home Search and Disney+.\n\n" +
+                                "YouTube Search: Clear the old query and highlight A on the TV keyboard without pressing OK. Type letters and spaces on your phone and tap Send. Select Search or a result on the TV.\n\n" +
+                                "Prime Video Search: Clear the old query and highlight a on the TV keyboard without pressing OK. Type letters, numbers, or spaces on your phone and tap Send. Use the arrows and OK to choose a result.\n\n" +
+                                "If typing does not work in another app, use the arrows and OK on its TV keyboard.\n\n" +
+
                                 "Version 0.1"
                 )
                 .setPositiveButton(
@@ -1149,11 +1158,23 @@ public class MainActivity extends AppCompatActivity {
 
     private void showTvApps() {
         String[] names = {"YouTube", "Netflix", "Prime Video", "Hulu", "Disney+"};
+        int[] images = {R.drawable.ic_app_youtube, R.drawable.ic_app_netflix,
+                R.drawable.ic_app_prime, R.drawable.ic_app_hulu, R.drawable.ic_app_disney};
+        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<String>(
+                this, R.layout.tv_app_row, R.id.tvAppName, names) {
+            @Override
+            public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                View row = super.getView(position, convertView, parent);
+                android.widget.ImageView image = row.findViewById(R.id.tvAppImage);
+                image.setImageResource(images[position]);
+                return row;
+            }
+        };
         int[] namespaces = {5, 3, 3, 2, 2};
         String[] ids = {"1", "1", "3", "3", "75"};
         new AlertDialog.Builder(this)
                 .setTitle("TV apps")
-                .setItems(names, (dialog, index) -> {
+                .setAdapter(adapter, (dialog, index) -> {
                     try {
                         JSONObject app = new JSONObject()
                                 .put("NAME_SPACE", namespaces[index])
@@ -1171,9 +1192,21 @@ public class MainActivity extends AppCompatActivity {
 
     private void showTvKeyboard() {
         String[] modes = {"Direct text", "YouTube Search", "Prime Video Search"};
+        int[] icons = {R.drawable.ic_search_keyboard, R.drawable.ic_search_youtube,
+                R.drawable.ic_search_prime};
+        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<String>(
+                this, R.layout.tv_search_mode_row, R.id.searchModeName, modes) {
+            @Override
+            public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                View row = super.getView(position, convertView, parent);
+                android.widget.ImageView icon = row.findViewById(R.id.searchModeIcon);
+                icon.setImageResource(icons[position]);
+                return row;
+            }
+        };
         new AlertDialog.Builder(this)
                 .setTitle("TV keyboard")
-                .setItems(modes, (dialog, index) -> showTvKeyboardInput(index))
+                .setAdapter(adapter, (dialog, index) -> showTvKeyboardInput(index))
                 .setNegativeButton("Cancel", null)
                 .show();
     }
